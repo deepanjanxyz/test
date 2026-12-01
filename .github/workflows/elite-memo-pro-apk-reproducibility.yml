@@ -14,7 +14,7 @@ jobs:
   request-verification:
     if: github.event_name == 'issues' && github.event.action == 'opened' && github.event.issue.pull_request == null
     name: Ask for verification
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     permissions:
       issues: write
     steps:
@@ -32,17 +32,17 @@ jobs:
   verify:
     if: github.event_name == 'issue_comment' && github.event.issue.pull_request == null && contains(fromJSON('["verify","/verify","VERIFY","/VERIFY","Verify","/Verify"]'), github.event.comment.body)
     name: Build unsigned APK and compare with reference
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 60
     permissions:
       contents: read
-      issues: write
     outputs:
       authorized: ${{ steps.authorization.outputs.allowed }}
       authorization_reason: ${{ steps.authorization.outputs.reason }}
       source_url: ${{ steps.inputs.outputs.source_url }}
       apk_url: ${{ steps.inputs.outputs.apk_url }}
       inputs_outcome: ${{ steps.inputs.outcome }}
+      failure_step: ${{ steps.diagnostics.outputs.failure_step }}
     steps:
       - name: Confirm the commenter is a repository owner or collaborator
         id: authorization
@@ -80,7 +80,7 @@ jobs:
           body = event["issue"].get("body") or ""
 
           def field(label):
-              match = re.search(rf"(?m)^### {re.escape(label)}\s*\n+([^\n]+)", body)
+              match = re.search(rf"(?m)^### {re.escape(label)}\\s*\\n+([^\\n]+)", body)
               if not match:
                   raise SystemExit(f"Missing issue-form field: {label}")
               value = match.group(1).strip()
@@ -92,42 +92,77 @@ jobs:
           apk_url = field("Reference APK URL")
           parsed = urlparse(source_url)
           parts = parsed.path.strip("/").split("/")
+          valid_repo_parts = (
+              len(parts) == 4
+              and re.fullmatch(r"[A-Za-z0-9_.-]+", parts[0] or "") is not None
+              and re.fullmatch(r"[A-Za-z0-9_.-]+", parts[1] or "") is not None
+              and parts[0] not in {".", ".."}
+              and parts[1] not in {".", ".."}
+          )
           if (parsed.scheme != "https" or parsed.netloc.lower() != "github.com"
-              or len(parts) != 4 or parts[2] != "commit"
+              or not valid_repo_parts or parts[2] != "commit"
               or not re.fullmatch(r"[0-9a-fA-F]{40}", parts[3])):
               raise SystemExit("Source URL must be https://github.com/OWNER/REPO/commit/<40-character-commit-SHA>")
 
           apk = urlparse(apk_url)
-          if apk.scheme != "https" or not apk.netloc or not apk.path.lower().endswith(".apk"):
+          if (apk.scheme != "https" or not apk.netloc or apk.username or apk.password
+              or not apk.path.lower().endswith(".apk")):
               raise SystemExit("Reference APK URL must be a direct HTTPS URL ending in .apk")
 
           with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as out:
-              out.write(f"source_repo={parts[0]}/{parts[1]}\n")
-              out.write(f"source_sha={parts[3].lower()}\n")
-              out.write(f"source_url={source_url}\n")
-              out.write(f"apk_url={apk_url}\n")
+              out.write(f"source_repo={parts[0]}/{parts[1]}\\n")
+              out.write(f"source_sha={parts[3].lower()}\\n")
+              out.write(f"source_url={source_url}\\n")
+              out.write(f"apk_url={apk_url}\\n")
           PY
 
       - name: Set up JDK 25
+        id: java
         if: steps.authorization.outputs.allowed == 'true' && steps.inputs.outcome == 'success'
-        uses: actions/setup-java@v6.3.0
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           distribution: temurin
-          java-version: '25'
+          java-version: '25.0.5+2'
 
-      - name: Set up Gradle
+      - name: Set up Gradle without shared caches
+        id: gradle
         if: steps.authorization.outputs.allowed == 'true' && steps.inputs.outcome == 'success'
-        uses: gradle/actions/setup-gradle@v6.4.1
+        uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+        with:
+          cache-disabled: true
+          validate-wrappers: true
 
       - name: Set up Android SDK tools
+        id: android
         if: steps.authorization.outputs.allowed == 'true' && steps.inputs.outcome == 'success'
-        uses: android-actions/setup-android@v4.0.4
+        uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd # v4.0.4
         with:
           packages: ''
 
-      - name: Checkout source at the exact commit
+      - name: Install the known-good APK signature toolchain
+        id: signature_tools
         if: steps.authorization.outputs.allowed == 'true' && steps.inputs.outcome == 'success'
-        uses: actions/checkout@v7.0.1
+        shell: bash
+        run: |
+          set -euo pipefail
+          sdkmanager --install "build-tools;34.0.0"
+          apksigner="$ANDROID_HOME/build-tools/34.0.0/apksigner"
+          if [ ! -x "$apksigner" ]; then
+            echo "::error::Pinned Android Build Tools 34.0.0 apksigner was not installed."
+            exit 1
+          fi
+          echo "$ANDROID_HOME/build-tools/34.0.0" >> "$GITHUB_PATH"
+          python3 -m venv "$RUNNER_TEMP/apksigcopier-venv"
+          "$RUNNER_TEMP/apksigcopier-venv/bin/pip" install --disable-pip-version-check --no-input "apksigcopier==1.1.1"
+          echo "$RUNNER_TEMP/apksigcopier-venv/bin" >> "$GITHUB_PATH"
+          echo "Using apksigner: $apksigner"
+          echo "Using apksigcopier:"
+          "$RUNNER_TEMP/apksigcopier-venv/bin/pip" show apksigcopier
+
+      - name: Checkout source at the exact commit
+        id: checkout
+        if: steps.authorization.outputs.allowed == 'true' && steps.inputs.outcome == 'success'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: ${{ steps.inputs.outputs.source_repo }}
           ref: ${{ steps.inputs.outputs.source_sha }}
@@ -135,16 +170,19 @@ jobs:
           persist-credentials: false
 
       - name: Build unsigned release APK
+        id: build
         if: steps.authorization.outputs.allowed == 'true' && steps.inputs.outcome == 'success'
         working-directory: source
+        shell: bash
         run: |
           set -euo pipefail
           chmod +x ./gradlew
-          ./gradlew assembleRelease --no-daemon --parallel --warning-mode all
+          ./gradlew assembleRelease --no-daemon --no-parallel --no-build-cache \
+            --no-configuration-cache --rerun-tasks --warning-mode all
 
       - name: Select the universal unsigned APK
+        id: select_apk
         if: steps.authorization.outputs.allowed == 'true' && steps.inputs.outcome == 'success'
-        id: built
         shell: bash
         run: |
           set -euo pipefail
@@ -159,52 +197,85 @@ jobs:
           fi
           echo "path=${apks[0]}" >> "$GITHUB_OUTPUT"
 
-      - name: Download reference APK
+      - name: Download and validate reference APK
+        id: download
         if: steps.authorization.outputs.allowed == 'true' && steps.inputs.outcome == 'success'
-        run: |
-          set -euo pipefail
-          mkdir -p comparison
-          curl --fail --location --retry 3 --retry-all-errors \
-            "${{ steps.inputs.outputs.apk_url }}" --output comparison/reference.apk
-          test -s comparison/reference.apk
-          file comparison/reference.apk
-
-      - name: Install APK signature verification tool
-        if: steps.authorization.outputs.allowed == 'true' && steps.inputs.outcome == 'success'
+        env:
+          APK_URL: ${{ steps.inputs.outputs.apk_url }}
         shell: bash
         run: |
           set -euo pipefail
-          python3 -m venv "$RUNNER_TEMP/apksigcopier-venv"
-          "$RUNNER_TEMP/apksigcopier-venv/bin/pip" install --disable-pip-version-check apksigcopier
-          apksigner="$(find "$ANDROID_HOME/build-tools" -type f -name apksigner -print | sort -V | tail -n 1)"
-          if [ -z "$apksigner" ]; then
-            echo "::error::Android apksigner was not found in the installed SDK build-tools."
-            exit 1
-          fi
-          echo "$(dirname "$apksigner")" >> "$GITHUB_PATH"
-          echo "$RUNNER_TEMP/apksigcopier-venv/bin" >> "$GITHUB_PATH"
+          mkdir -p comparison
+          curl --fail --show-error --silent --location \
+            --proto '=https' --proto-redir '=https' --max-redirs 5 \
+            --connect-timeout 20 --max-time 300 --retry 3 --retry-all-errors \
+            --max-filesize 524288000 --output comparison/reference.apk -- "$APK_URL"
+          test -s comparison/reference.apk
+          file comparison/reference.apk
+          unzip -tq comparison/reference.apk
+          apksigner verify --verbose --print-certs comparison/reference.apk
 
       - name: Compare rebuilt APK with the reference signature
+        id: compare
         if: steps.authorization.outputs.allowed == 'true' && steps.inputs.outcome == 'success'
-        id: comparison
+        env:
+          BUILT_APK: ${{ steps.select_apk.outputs.path }}
         shell: bash
         run: |
           set -euo pipefail
           echo '--- Generated unsigned APK ---'
-          sha256sum "${{ steps.built.outputs.path }}"
-          stat --printf='Size: %s bytes\n' "${{ steps.built.outputs.path }}"
+          sha256sum "$BUILT_APK"
+          stat --printf='Size: %s bytes\\n' "$BUILT_APK"
           echo '--- Reference APK ---'
           sha256sum comparison/reference.apk
-          stat --printf='Size: %s bytes\n' comparison/reference.apk
-          apksigcopier compare --unsigned comparison/reference.apk "${{ steps.built.outputs.path }}"
-          echo "result=PASS" >> "$GITHUB_OUTPUT"
+          stat --printf='Size: %s bytes\\n' comparison/reference.apk
+          echo '--- Signature comparison ---'
+          command -v apksigner
+          apksigcopier compare --unsigned comparison/reference.apk "$BUILT_APK"
           echo "APK_REPRODUCIBILITY_RESULT=PASS"
+          echo "result=PASS" >> "$GITHUB_OUTPUT"
+
+      - name: Identify the failed stage
+        id: diagnostics
+        if: always()
+        env:
+          INPUTS: ${{ steps.inputs.outcome }}
+          JAVA: ${{ steps.java.outcome }}
+          GRADLE: ${{ steps.gradle.outcome }}
+          ANDROID: ${{ steps.android.outcome }}
+          SIGNATURE_TOOLS: ${{ steps.signature_tools.outcome }}
+          CHECKOUT: ${{ steps.checkout.outcome }}
+          BUILD: ${{ steps.build.outcome }}
+          SELECT_APK: ${{ steps.select_apk.outcome }}
+          DOWNLOAD: ${{ steps.download.outcome }}
+          COMPARE: ${{ steps.compare.outcome }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          failed_step=""
+          for entry in \
+            "input validation:$INPUTS" \
+            "JDK setup:$JAVA" \
+            "Gradle setup:$GRADLE" \
+            "Android SDK setup:$ANDROID" \
+            "signature toolchain:$SIGNATURE_TOOLS" \
+            "source checkout:$CHECKOUT" \
+            "release build:$BUILD" \
+            "APK selection:$SELECT_APK" \
+            "reference APK download/validation:$DOWNLOAD" \
+            "signature comparison:$COMPARE"; do
+            if [ "${entry#*:}" = "failure" ]; then
+              failed_step="${entry%%:*}"
+              break
+            fi
+          done
+          echo "failure_step=$failed_step" >> "$GITHUB_OUTPUT"
 
   report:
     if: always() && github.event_name == 'issue_comment' && github.event.issue.pull_request == null && contains(fromJSON('["verify","/verify","VERIFY","/VERIFY","Verify","/Verify"]'), github.event.comment.body)
     needs: verify
     name: Comment result on the issue
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     permissions:
       issues: write
     steps:
@@ -216,6 +287,7 @@ jobs:
           AUTHORIZATION_REASON: ${{ needs.verify.outputs.authorization_reason }}
           VERIFY_RESULT: ${{ needs.verify.result }}
           INPUTS_OUTCOME: ${{ needs.verify.outputs.inputs_outcome }}
+          FAILURE_STEP: ${{ needs.verify.outputs.failure_step }}
           SOURCE_URL: ${{ needs.verify.outputs.source_url }}
           APK_URL: ${{ needs.verify.outputs.apk_url }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
@@ -231,9 +303,10 @@ jobs:
           The rebuilt unsigned APK passed the reference signature comparison."
             reaction="+1"
           else
+            failed_step="${FAILURE_STEP:-unknown stage}"
             body="## ❌ APK verification failed
 
-          The input validation, source build, or APK comparison failed. Open the workflow run for the failing step and logs."
+          Failed stage: **$failed_step**. Open the workflow run for the complete error output."
             reaction="-1"
           fi
 
