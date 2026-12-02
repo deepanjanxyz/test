@@ -17,7 +17,7 @@ jobs:
   request-verification:
     if: github.event_name == 'issues' && github.event.action == 'opened' && github.event.issue.pull_request == null
     name: Ask for verification
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     permissions:
       issues: write
     steps:
@@ -35,7 +35,7 @@ jobs:
   verify:
     if: github.event_name == 'issue_comment' && github.event.issue.pull_request == null && contains(fromJSON('["verify","/verify","VERIFY","/VERIFY","Verify","/Verify"]'), github.event.comment.body)
     name: Build unsigned APK and compare with reference
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 60
     permissions:
       administration: read
@@ -228,7 +228,7 @@ jobs:
     if: always() && github.event_name == 'issue_comment' && github.event.issue.pull_request == null && contains(fromJSON('["verify","/verify","VERIFY","/VERIFY","Verify","/Verify"]'), github.event.comment.body)
     needs: verify
     name: Comment result on the issue
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     permissions:
       issues: write
     steps:
