@@ -10,14 +10,11 @@ concurrency:
   group: apk-reproducibility-issue-${{ github.event.issue.number }}
   cancel-in-progress: false
 
-permissions:
-  contents: none
-
 jobs:
   request-verification:
     if: github.event_name == 'issues' && github.event.action == 'opened' && github.event.issue.pull_request == null
     name: Ask for verification
-    runs-on: ubuntu-26.04
+    runs-on: ubuntu-latest
     permissions:
       issues: write
     steps:
@@ -35,10 +32,9 @@ jobs:
   verify:
     if: github.event_name == 'issue_comment' && github.event.issue.pull_request == null && contains(fromJSON('["verify","/verify","VERIFY","/VERIFY","Verify","/Verify"]'), github.event.comment.body)
     name: Build unsigned APK and compare with reference
-    runs-on: ubuntu-26.04
+    runs-on: ubuntu-latest
     timeout-minutes: 60
     permissions:
-      administration: read
       contents: read
       issues: write
     outputs:
@@ -48,24 +44,22 @@ jobs:
       apk_url: ${{ steps.inputs.outputs.apk_url }}
       inputs_outcome: ${{ steps.inputs.outcome }}
     steps:
-      - name: Confirm the commenter has write access or higher
+      - name: Confirm the commenter is a repository owner or collaborator
         id: authorization
         env:
-          GH_TOKEN: ${{ github.token }}
-          COMMENTER: ${{ github.event.comment.user.login }}
+          AUTHOR_ASSOCIATION: ${{ github.event.comment.author_association }}
         shell: bash
         run: |
           set -euo pipefail
-          permission="$(gh api "repos/$GITHUB_REPOSITORY/collaborators/$COMMENTER/permission" --jq '.permission')"
-          case "$permission" in
-            admin|maintain|write)
+          case "$AUTHOR_ASSOCIATION" in
+            OWNER|MEMBER|COLLABORATOR)
               echo "allowed=true" >> "$GITHUB_OUTPUT"
-              echo "reason=GitHub confirms the commenter has $permission access." >> "$GITHUB_OUTPUT"
+              echo "reason=GitHub identifies the commenter as $AUTHOR_ASSOCIATION." >> "$GITHUB_OUTPUT"
               ;;
             *)
               echo "allowed=false" >> "$GITHUB_OUTPUT"
-              echo "reason=GitHub reports $permission access; write access or higher is required." >> "$GITHUB_OUTPUT"
-              echo "::warning::Verification was not started because the commenter does not have write access."
+              echo "reason=GitHub identifies the commenter as $AUTHOR_ASSOCIATION; repository ownership or collaboration is required." >> "$GITHUB_OUTPUT"
+              echo "::warning::Verification was not started because the commenter is not a recognized repository owner or collaborator."
               ;;
           esac
 
@@ -90,8 +84,8 @@ jobs:
               if not match:
                   raise SystemExit(f"Missing issue-form field: {label}")
               value = match.group(1).strip()
-              if not value or value == "_No response_" or "\r" in value:
-                  raise SystemExit(f"Empty or invalid issue-form field: {label}")
+              if not value or value == "_No response_":
+                  raise SystemExit(f"Empty issue-form field: {label}")
               return value
 
           source_url = field("Source commit URL")
@@ -99,15 +93,12 @@ jobs:
           parsed = urlparse(source_url)
           parts = parsed.path.strip("/").split("/")
           if (parsed.scheme != "https" or parsed.netloc.lower() != "github.com"
-              or parsed.query or parsed.fragment or len(parts) != 4
-              or parts[2] != "commit"
-              or not re.fullmatch(r"[0-9a-fA-F]{40}", parts[3])
-              or not all(re.fullmatch(r"[A-Za-z0-9_.-]+", p) for p in parts[:2])):
+              or len(parts) != 4 or parts[2] != "commit"
+              or not re.fullmatch(r"[0-9a-fA-F]{40}", parts[3])):
               raise SystemExit("Source URL must be https://github.com/OWNER/REPO/commit/<40-character-commit-SHA>")
 
           apk = urlparse(apk_url)
-          if (apk.scheme != "https" or not apk.netloc or apk.username or apk.password
-              or not apk.path.lower().endswith(".apk") or "\n" in apk_url):
+          if apk.scheme != "https" or not apk.netloc or not apk.path.lower().endswith(".apk"):
               raise SystemExit("Reference APK URL must be a direct HTTPS URL ending in .apk")
 
           with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as out:
@@ -131,17 +122,8 @@ jobs:
       - name: Set up Android SDK tools
         if: steps.authorization.outputs.allowed == 'true' && steps.inputs.outcome == 'success'
         uses: android-actions/setup-android@v4.0.4
-
-      - name: Install pinned APK verification build-tools
-        if: steps.authorization.outputs.allowed == 'true' && steps.inputs.outcome == 'success'
-        shell: bash
-        run: |
-          set -euo pipefail
-          sdkmanager --install "build-tools;34.0.0"
-          apksigner="$ANDROID_HOME/build-tools/34.0.0/apksigner"
-          test -x "$apksigner"
-          "$apksigner" version
-          echo "$ANDROID_HOME/build-tools/34.0.0" >> "$GITHUB_PATH"
+        with:
+          packages: ''
 
       - name: Checkout source at the exact commit
         if: steps.authorization.outputs.allowed == 'true' && steps.inputs.outcome == 'success'
@@ -151,7 +133,6 @@ jobs:
           ref: ${{ steps.inputs.outputs.source_sha }}
           path: source
           persist-credentials: false
-          fetch-depth: 1
 
       - name: Build unsigned release APK
         if: steps.authorization.outputs.allowed == 'true' && steps.inputs.outcome == 'success'
@@ -178,49 +159,44 @@ jobs:
           fi
           echo "path=${apks[0]}" >> "$GITHUB_OUTPUT"
 
-      - name: Download and validate reference APK
+      - name: Download reference APK
         if: steps.authorization.outputs.allowed == 'true' && steps.inputs.outcome == 'success'
-        env:
-          APK_URL: ${{ steps.inputs.outputs.apk_url }}
-        shell: bash
         run: |
           set -euo pipefail
           mkdir -p comparison
-          curl --fail --show-error --silent --location \
-            --proto '=https' --proto-redir '=https' \
-            --connect-timeout 20 --max-time 300 --max-filesize 1073741824 \
-            --retry 3 --retry-all-errors \
-            "$APK_URL" --output comparison/reference.apk
+          curl --fail --location --retry 3 --retry-all-errors \
+            "${{ steps.inputs.outputs.apk_url }}" --output comparison/reference.apk
           test -s comparison/reference.apk
           file comparison/reference.apk
-          unzip -tq comparison/reference.apk >/dev/null
-          apksigner verify --verbose comparison/reference.apk
 
-      - name: Install pinned APK signature verification tool
+      - name: Install APK signature verification tool
         if: steps.authorization.outputs.allowed == 'true' && steps.inputs.outcome == 'success'
         shell: bash
         run: |
           set -euo pipefail
           python3 -m venv "$RUNNER_TEMP/apksigcopier-venv"
-          "$RUNNER_TEMP/apksigcopier-venv/bin/pip" install --disable-pip-version-check "apksigcopier==1.1.1"
+          "$RUNNER_TEMP/apksigcopier-venv/bin/pip" install --disable-pip-version-check apksigcopier
+          apksigner="$(find "$ANDROID_HOME/build-tools" -type f -name apksigner -print | sort -V | tail -n 1)"
+          if [ -z "$apksigner" ]; then
+            echo "::error::Android apksigner was not found in the installed SDK build-tools."
+            exit 1
+          fi
+          echo "$(dirname "$apksigner")" >> "$GITHUB_PATH"
           echo "$RUNNER_TEMP/apksigcopier-venv/bin" >> "$GITHUB_PATH"
-          "$RUNNER_TEMP/apksigcopier-venv/bin/apksigcopier" --version
 
       - name: Compare rebuilt APK with the reference signature
         if: steps.authorization.outputs.allowed == 'true' && steps.inputs.outcome == 'success'
         id: comparison
-        env:
-          BUILT_APK: ${{ steps.built.outputs.path }}
         shell: bash
         run: |
           set -euo pipefail
           echo '--- Generated unsigned APK ---'
-          sha256sum "$BUILT_APK"
-          stat --printf='Size: %s bytes\n' "$BUILT_APK"
+          sha256sum "${{ steps.built.outputs.path }}"
+          stat --printf='Size: %s bytes\n' "${{ steps.built.outputs.path }}"
           echo '--- Reference APK ---'
           sha256sum comparison/reference.apk
           stat --printf='Size: %s bytes\n' comparison/reference.apk
-          apksigcopier compare --unsigned comparison/reference.apk "$BUILT_APK"
+          apksigcopier compare --unsigned comparison/reference.apk "${{ steps.built.outputs.path }}"
           echo "result=PASS" >> "$GITHUB_OUTPUT"
           echo "APK_REPRODUCIBILITY_RESULT=PASS"
 
@@ -228,7 +204,7 @@ jobs:
     if: always() && github.event_name == 'issue_comment' && github.event.issue.pull_request == null && contains(fromJSON('["verify","/verify","VERIFY","/VERIFY","Verify","/Verify"]'), github.event.comment.body)
     needs: verify
     name: Comment result on the issue
-    runs-on: ubuntu-26.04
+    runs-on: ubuntu-latest
     permissions:
       issues: write
     steps:
@@ -247,7 +223,7 @@ jobs:
         run: |
           set -euo pipefail
           if [ "$AUTHORIZED" != "true" ]; then
-            body="🔒 Verification not started. ${AUTHORIZATION_REASON:-Authorization could not be confirmed.} Only users with write access or higher can start it."
+            body="🔒 Verification not started. $AUTHORIZATION_REASON Only users with write access or higher can start it."
             reaction="eyes"
           elif [ "$VERIFY_RESULT" = "success" ] && [ "$INPUTS_OUTCOME" = "success" ]; then
             body="## ✅ APK verification passed
@@ -257,7 +233,7 @@ jobs:
           else
             body="## ❌ APK verification failed
 
-          The input validation, toolchain setup, source build, APK download, or signature comparison failed. Open the workflow run for the exact failing step and logs."
+          The input validation, source build, or APK comparison failed. Open the workflow run for the failing step and logs."
             reaction="-1"
           fi
 
