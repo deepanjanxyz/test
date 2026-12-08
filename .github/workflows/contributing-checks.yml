@@ -50,3 +50,12 @@ jobs:
             done < /tmp/results.txt
           } >> "$GITHUB_STEP_SUMMARY"
           grep -qv '=0' /tmp/results.txt && exit 1 || exit 0
+
+      - name: Upload the debug APK
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: andcode-github-debug-apk
+          path: and-code/app/build/outputs/apk/github/debug/*.apk
+          if-no-files-found: warn
+          retention-days: 14
