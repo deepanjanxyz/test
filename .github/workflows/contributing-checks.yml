@@ -33,7 +33,20 @@ jobs:
             code=$?
             echo "::endgroup::"
             echo "$task=$code" >> /tmp/results.txt
+            if [ "$code" -ne 0 ]; then
+              echo "::error title=Check failed::$task exited with code $code - see the '$task' group above for the Gradle output."
+            fi
           done
           echo "===== SUMMARY ====="
           cat /tmp/results.txt
+          {
+            echo "## CONTRIBUTING.md checks"
+            echo
+            echo "| Task | Exit code | Result |"
+            echo "|---|---|---|"
+            while IFS='=' read -r task code; do
+              if [ "$code" -eq 0 ]; then result="pass"; else result="**fail**"; fi
+              echo "| \`$task\` | $code | $result |"
+            done < /tmp/results.txt
+          } >> "$GITHUB_STEP_SUMMARY"
           grep -qv '=0' /tmp/results.txt && exit 1 || exit 0
