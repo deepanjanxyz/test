@@ -24,6 +24,7 @@ jobs:
       - name: Run the CONTRIBUTING.md checks
         working-directory: and-code
         run: |
+          set +e
           chmod +x gradlew
           : > /tmp/results.txt
           for task in detekt spotlessCheck ":app:lintGithubDebug" ":app:testGithubDebugUnitTest" ":app:assembleGithubDebug"; do
