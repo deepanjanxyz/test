@@ -270,12 +270,11 @@ jobs:
           SOURCE_URL: ${{ needs.verify.outputs.source_url }}
           APK_URL: ${{ needs.verify.outputs.apk_url }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
-          JOB_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}/job/${{ github.job }}
         shell: bash
         run: |
           set -euo pipefail
           if [ "$AUTHORIZED" != "true" ]; then status="NOT STARTED"; reaction="eyes"
-          elif [ "$VERIFY_RESULT" = "success" ] && [ "$INPUTS_OUTCOME" = "success" ] && [ "$COMPARISON_RESULT" = "PASS" ]; then status="PASSED"; reaction="+1"
+          elif [ "$VERIFY_RESULT" = "success" ] && [ "$INPUTS_OUTCOME" = "success" ] && [ "$REFERENCE_SIGNATURE_RESULT" = "PASS" ] && [ "$COMPARISON_RESULT" = "PASS" ]; then status="PASSED"; reaction="+1"
           else status="FAILED"; reaction="-1"; fi
           [ "$AUTHORIZED" = "true" ] && auth_status=PASS || auth_status=FAIL
           [ "$INPUTS_OUTCOME" = "success" ] && inputs_status=PASS || inputs_status="FAIL / NOT RUN"
@@ -319,7 +318,6 @@ jobs:
             echo "### Workflow"
             echo
             echo "- Workflow run: $RUN_URL"
-            echo "- Job logs: $JOB_URL"
             echo
             if [ "$status" = "PASSED" ]; then
               echo "The rebuilt APK passed the configured signature-preserving comparison."
@@ -345,6 +343,6 @@ jobs:
           if [ "$AUTHORIZED" = "true" ]; then
             gh api --method POST "repos/$GITHUB_REPOSITORY/issues/$ISSUE_NUMBER/reactions" -f content="$reaction" >/dev/null
           fi
-          if [ "$AUTHORIZED" = "true" ] && { [ "$VERIFY_RESULT" != "success" ] || [ "$COMPARISON_RESULT" = "FAIL" ]; }; then
+          if [ "$AUTHORIZED" = "true" ] && { [ "$VERIFY_RESULT" != "success" ] || [ "$REFERENCE_SIGNATURE_RESULT" != "PASS" ] || [ "$COMPARISON_RESULT" != "PASS" ]; }; then
             exit 1
           fi
