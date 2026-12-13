@@ -252,7 +252,7 @@ jobs:
     permissions:
       issues: write
     steps:
-      - name: Publish the final result
+      - name: Publish detailed verification report
         env:
           GH_TOKEN: ${{ github.token }}
           ISSUE_NUMBER: ${{ github.event.issue.number }}
@@ -260,46 +260,87 @@ jobs:
           AUTHORIZATION_REASON: ${{ needs.verify.outputs.authorization_reason }}
           VERIFY_RESULT: ${{ needs.verify.result }}
           INPUTS_OUTCOME: ${{ needs.verify.outputs.inputs_outcome }}
+          COMPARISON_RESULT: ${{ needs.verify.outputs.comparison_result }}
+          COMPARISON_LOG: ${{ needs.verify.outputs.comparison_log }}
+          REFERENCE_SIGNATURE_RESULT: ${{ needs.verify.outputs.reference_signature_result }}
+          REFERENCE_SIGNATURE_LOG: ${{ needs.verify.outputs.reference_signature_log }}
+          BUILT_SHA256: ${{ needs.verify.outputs.built_sha256 }}
+          BUILT_SIZE: ${{ needs.verify.outputs.built_size }}
           SOURCE_URL: ${{ needs.verify.outputs.source_url }}
           APK_URL: ${{ needs.verify.outputs.apk_url }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          JOB_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}/job/${{ github.job }}
         shell: bash
         run: |
           set -euo pipefail
-          if [ "$AUTHORIZED" != "true" ]; then
-            body="🔒 Verification not started. $AUTHORIZATION_REASON Only users with write access or higher can start it."
-            reaction="eyes"
-          elif [ "$VERIFY_RESULT" = "success" ] && [ "$INPUTS_OUTCOME" = "success" ]; then
-            body="## ✅ APK verification passed
-
-          The rebuilt unsigned APK passed the reference signature comparison."
-            reaction="+1"
-          else
-            body="## ❌ APK verification failed
-
-          The input validation, source build, or APK comparison failed. Open the workflow run for the failing step and logs."
-            reaction="-1"
-          fi
+          if [ "$AUTHORIZED" != "true" ]; then status="NOT STARTED"; reaction="eyes"
+          elif [ "$VERIFY_RESULT" = "success" ] && [ "$INPUTS_OUTCOME" = "success" ] && [ "$COMPARISON_RESULT" = "PASS" ]; then status="PASSED"; reaction="+1"
+          else status="FAILED"; reaction="-1"; fi
+          [ "$AUTHORIZED" = "true" ] && auth_status=PASS || auth_status=FAIL
+          [ "$INPUTS_OUTCOME" = "success" ] && inputs_status=PASS || inputs_status="FAIL / NOT RUN"
+          [ -n "$BUILT_SHA256" ] && build_status=PASS || build_status="FAIL / NOT RUN"
+          [ "$REFERENCE_SIGNATURE_RESULT" = "PASS" ] && signature_status=PASS || { [ "$REFERENCE_SIGNATURE_RESULT" = "FAIL" ] && signature_status=FAIL || signature_status="NOT RUN"; }
+          [ "$COMPARISON_RESULT" = "PASS" ] && comparison_status=PASS || { [ "$COMPARISON_RESULT" = "FAIL" ] && comparison_status=FAIL || comparison_status="NOT RUN"; }
 
           {
             echo "<!-- apk-reproducibility-result -->"
-            echo "$body"
+            echo "## APK reproducibility verification: $status"
             echo
-            [ -z "$SOURCE_URL" ] || echo "- Source commit: $SOURCE_URL"
-            [ -z "$APK_URL" ] || echo "- Reference APK: $APK_URL"
+            echo "| Stage | Result |"
+            echo "|---|---|"
+            echo "| Repository authorization | $auth_status |"
+            echo "| Input URL validation | $inputs_status |"
+            echo "| JDK / Gradle / Android SDK setup | $build_status |"
+            echo "| Exact source checkout and release build | $build_status |"
+            echo "| Reference APK download | $build_status |"
+            echo "| Reference APK signature verification | $signature_status |"
+            echo "| APK signature/integrity comparison | **$comparison_status** |"
+            echo
+            echo "### Build details"
+            echo
+            echo "- Source commit: ${SOURCE_URL:-Not available}"
+            echo "- Reference APK: ${APK_URL:-Not available}"
+            echo "- Rebuilt unsigned APK size: ${BUILT_SIZE:-Not available} bytes"
+            echo "- Rebuilt unsigned APK SHA-256: ${BUILT_SHA256:-Not available}"
+            echo
+            echo "### Reference APK signature verification"
+            echo
+            echo '~~~text'
+            printf '%s\\n' "${REFERENCE_SIGNATURE_LOG:-Not run; build did not reach signature verification.}"
+            echo '~~~'
+            echo
+            echo "### APK comparison output"
+            echo
+            echo '~~~text'
+            printf '%s\\n' "${COMPARISON_LOG:-Not run; build did not reach APK comparison.}"
+            echo '~~~'
+            echo
+            echo "### Workflow"
+            echo
             echo "- Workflow run: $RUN_URL"
+            echo "- Job logs: $JOB_URL"
+            echo
+            if [ "$status" = "PASSED" ]; then
+              echo "The rebuilt APK passed the configured signature-preserving comparison."
+            elif [ "$status" = "NOT STARTED" ]; then
+              echo "Verification was not started. $AUTHORIZATION_REASON Only repository users with write access or higher are permitted."
+            else
+              echo "Verification did not pass. Review the stage results and exact command output above. A successful Gradle build alone does not establish reproducibility."
+            fi
           } > "$RUNNER_TEMP/issue-comment.md"
+
+          {
+            echo "# APK reproducibility verification: $status"
+            echo
+            cat "$RUNNER_TEMP/issue-comment.md"
+          } >> "$GITHUB_STEP_SUMMARY"
 
           existing_id="$(gh api "repos/$GITHUB_REPOSITORY/issues/$ISSUE_NUMBER/comments" --paginate --jq '.[] | select(.body | contains("<!-- apk-reproducibility-result -->")) | .id' | tail -n 1)"
           if [ -n "$existing_id" ]; then
-            gh api --method PATCH "repos/$GITHUB_REPOSITORY/issues/comments/$existing_id" \
-              -f body="$(cat "$RUNNER_TEMP/issue-comment.md")" >/dev/null
+            gh api --method PATCH "repos/$GITHUB_REPOSITORY/issues/comments/$existing_id" -f body="$(cat "$RUNNER_TEMP/issue-comment.md")" >/dev/null
           else
-            gh issue comment "$ISSUE_NUMBER" --repo "$GITHUB_REPOSITORY" \
-              --body-file "$RUNNER_TEMP/issue-comment.md"
+            gh issue comment "$ISSUE_NUMBER" --repo "$GITHUB_REPOSITORY" --body-file "$RUNNER_TEMP/issue-comment.md"
           fi
-
           if [ "$AUTHORIZED" = "true" ]; then
-            gh api --method POST "repos/$GITHUB_REPOSITORY/issues/$ISSUE_NUMBER/reactions" \
-              -f content="$reaction" >/dev/null
-          fi
+            gh api --method POST "repos/$GITHUB_REPOSITORY/issues/$ISSUE_NUMBER/reactions" -f content="$reaction" >/dev/null
+          fi          fi
