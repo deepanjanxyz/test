@@ -214,6 +214,7 @@ jobs:
       - name: Compare rebuilt APK with the reference signature
         if: steps.authorization.outputs.allowed == 'true' && steps.inputs.outcome == 'success'
         id: comparison
+        continue-on-error: true
         shell: bash
         run: |
           set -uo pipefail
@@ -343,4 +344,7 @@ jobs:
           fi
           if [ "$AUTHORIZED" = "true" ]; then
             gh api --method POST "repos/$GITHUB_REPOSITORY/issues/$ISSUE_NUMBER/reactions" -f content="$reaction" >/dev/null
-          fi          fi
+          fi
+          if [ "$AUTHORIZED" = "true" ] && { [ "$VERIFY_RESULT" != "success" ] || [ "$COMPARISON_RESULT" = "FAIL" ]; }; then
+            exit 1
+          fi
