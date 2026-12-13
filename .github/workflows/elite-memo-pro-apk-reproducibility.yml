@@ -43,6 +43,12 @@ jobs:
       source_url: ${{ steps.inputs.outputs.source_url }}
       apk_url: ${{ steps.inputs.outputs.apk_url }}
       inputs_outcome: ${{ steps.inputs.outcome }}
+      comparison_result: ${{ steps.comparison.outputs.result }}
+      comparison_log: ${{ steps.comparison.outputs.log }}
+      reference_signature_result: ${{ steps.reference_signature.outputs.result }}
+      reference_signature_log: ${{ steps.reference_signature.outputs.log }}
+      built_sha256: ${{ steps.built.outputs.sha256 }}
+      built_size: ${{ steps.built.outputs.size }}
     steps:
       - name: Confirm the commenter is a repository owner or collaborator
         id: authorization
@@ -158,6 +164,8 @@ jobs:
             exit 1
           fi
           echo "path=${apks[0]}" >> "$GITHUB_OUTPUT"
+          echo "sha256=$(sha256sum "${apks[0]}" | awk '{print $1}')" >> "$GITHUB_OUTPUT"
+          echo "size=$(stat --printf='%s' "${apks[0]}")" >> "$GITHUB_OUTPUT"
 
       - name: Download reference APK
         if: steps.authorization.outputs.allowed == 'true' && steps.inputs.outcome == 'success'
