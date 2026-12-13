@@ -192,21 +192,57 @@ jobs:
           echo "$(dirname "$apksigner")" >> "$GITHUB_PATH"
           echo "$RUNNER_TEMP/apksigcopier-venv/bin" >> "$GITHUB_PATH"
 
+      - name: Verify reference APK signature independently
+        if: steps.authorization.outputs.allowed == 'true' && steps.inputs.outcome == 'success'
+        id: reference_signature
+        shell: bash
+        run: |
+          set -uo pipefail
+          if apksigner verify --verbose --print-certs comparison/reference.apk > comparison/reference-signature.log 2>&1; then
+            result=PASS
+          else
+            result=FAIL
+          fi
+          echo "result=$result" >> "$GITHUB_OUTPUT"
+          {
+            echo "log<<APK_SIGNATURE_LOG"
+            cat comparison/reference-signature.log
+            echo "APK_SIGNATURE_LOG"
+          } >> "$GITHUB_OUTPUT"
+          cat comparison/reference-signature.log
+
       - name: Compare rebuilt APK with the reference signature
         if: steps.authorization.outputs.allowed == 'true' && steps.inputs.outcome == 'success'
         id: comparison
         shell: bash
         run: |
-          set -euo pipefail
-          echo '--- Generated unsigned APK ---'
-          sha256sum "${{ steps.built.outputs.path }}"
-          stat --printf='Size: %s bytes\n' "${{ steps.built.outputs.path }}"
-          echo '--- Reference APK ---'
-          sha256sum comparison/reference.apk
-          stat --printf='Size: %s bytes\n' comparison/reference.apk
-          apksigcopier compare --unsigned comparison/reference.apk "${{ steps.built.outputs.path }}"
-          echo "result=PASS" >> "$GITHUB_OUTPUT"
-          echo "APK_REPRODUCIBILITY_RESULT=PASS"
+          set -uo pipefail
+          {
+            echo "## APK inputs"
+            echo
+            echo "| File | Size | SHA-256 |"
+            echo "|---|---:|---|"
+            printf '| Rebuilt unsigned APK | %s bytes | %s |\\n' "$(stat --printf='%s' "${{ steps.built.outputs.path }}")" "$(sha256sum "${{ steps.built.outputs.path }}" | awk '{print $1}')"
+            printf '| Reference APK | %s bytes | %s |\\n' "$(stat --printf='%s' comparison/reference.apk)" "$(sha256sum comparison/reference.apk | awk '{print $1}')"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+          if apksigcopier compare --unsigned comparison/reference.apk "${{ steps.built.outputs.path }}" > comparison/comparison.log 2>&1; then
+            result=PASS
+          else
+            result=FAIL
+          fi
+          {
+            echo "result=$result"
+            echo "log<<APK_COMPARISON_LOG"
+            cat comparison/comparison.log
+            echo "APK_COMPARISON_LOG"
+          } >> "$GITHUB_OUTPUT"
+          echo "### Signature-preserving APK comparison: $result" >> "$GITHUB_STEP_SUMMARY"
+          echo '~~~text' >> "$GITHUB_STEP_SUMMARY"
+          cat comparison/comparison.log >> "$GITHUB_STEP_SUMMARY"
+          echo '~~~' >> "$GITHUB_STEP_SUMMARY"
+          cat comparison/comparison.log
+          if [ "$result" != PASS ]; then exit 1; fi
 
   report:
     if: always() && github.event_name == 'issue_comment' && github.event.issue.pull_request == null && contains(fromJSON('["verify","/verify","VERIFY","/VERIFY","Verify","/Verify"]'), github.event.comment.body)
