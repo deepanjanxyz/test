@@ -10,7 +10,7 @@ plugins {
     id("androidx.baselineprofile") version "1.3.3" apply false
     id("com.google.gms.google-services") version "4.5.0" apply false
     id("com.google.firebase.crashlytics") version "3.0.7" apply false
-    id("io.gitlab.arturbosch.detekt") version "1.23.6"
+    id("io.gitlab.arturbosch.detekt") version "1.23.8"
     id("com.diffplug.spotless") version "6.25.0"
     id("jacoco")
 }
