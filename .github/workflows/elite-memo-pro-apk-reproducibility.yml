@@ -123,7 +123,7 @@ jobs:
 
       - name: Set up Gradle
         if: steps.authorization.outputs.allowed == 'true' && steps.inputs.outcome == 'success'
-        uses: gradle/actions/setup-gradle@v6.4.1
+        uses: gradle/actions/setup-gradle@v6.5.0
 
       - name: Set up Android SDK tools
         if: steps.authorization.outputs.allowed == 'true' && steps.inputs.outcome == 'success'
