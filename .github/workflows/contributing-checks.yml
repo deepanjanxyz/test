@@ -53,7 +53,7 @@ jobs:
 
       - name: Upload the debug APK
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: andcode-github-debug-apk
           path: and-code/app/build/outputs/apk/github/debug/*.apk
