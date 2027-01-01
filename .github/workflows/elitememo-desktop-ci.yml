@@ -57,13 +57,13 @@ jobs:
         run: ./gradlew :desktopApp:packageDeb --no-daemon --console=plain
 
       - name: Upload Linux screenshots
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: elitememo-linux-screenshots
           path: notepad/desktopApp/build/screenshots/*.png
 
       - name: Upload Linux binary (.deb)
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: elitememo-linux-deb
           path: notepad/desktopApp/build/compose/binaries/main/deb/*.deb
@@ -106,13 +106,13 @@ jobs:
         run: .\gradlew.bat :desktopApp:packageExe :desktopApp:packageMsi --no-daemon --console=plain
 
       - name: Upload Windows screenshots
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: elitememo-windows-screenshots
           path: notepad/desktopApp/build/screenshots/*.png
 
       - name: Upload Windows binaries (.exe / .msi)
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: elitememo-windows-installers
           path: |
