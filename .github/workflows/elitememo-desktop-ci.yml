@@ -1,0 +1,120 @@
+name: Elite Memo Pro Desktop CI (Windows & Linux)
+
+on:
+  workflow_dispatch:
+    inputs:
+      notepad_ref:
+        description: 'Branch or commit in deepanjanxyz/notepad to build'
+        required: true
+        default: 'feat/desktop-app'
+
+permissions:
+  contents: read
+
+jobs:
+  linux-desktop:
+    name: Linux Desktop (Test, Screenshots, DEB)
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Checkout notepad source
+        uses: actions/checkout@v4
+        with:
+          repository: deepanjanxyz/notepad
+          ref: ${{ inputs.notepad_ref || 'feat/desktop-app' }}
+          path: notepad
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Install Linux packaging dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y fakeroot dpkg-dev binutils
+
+      - name: Run unit tests (:domain + :desktopApp)
+        working-directory: notepad
+        run: |
+          chmod +x gradlew
+          ./gradlew :domain:test :desktopApp:test --no-daemon --console=plain
+
+      - name: Capture Linux UI screenshots (Dark & Light)
+        working-directory: notepad
+        run: |
+          mkdir -p desktopApp/build/screenshots
+          ./gradlew :desktopApp:run --args="--screenshot build/screenshots/linux-dark.png --theme dark" --no-daemon --console=plain
+          ./gradlew :desktopApp:run --args="--screenshot build/screenshots/linux-light.png --theme light" --no-daemon --console=plain
+          ls -lh desktopApp/build/screenshots/
+
+      - name: Build Linux installer (.deb)
+        working-directory: notepad
+        run: ./gradlew :desktopApp:packageDeb --no-daemon --console=plain
+
+      - name: Upload Linux screenshots
+        uses: actions/upload-artifact@v4
+        with:
+          name: elitememo-linux-screenshots
+          path: notepad/desktopApp/build/screenshots/*.png
+
+      - name: Upload Linux binary (.deb)
+        uses: actions/upload-artifact@v4
+        with:
+          name: elitememo-linux-deb
+          path: notepad/desktopApp/build/compose/binaries/main/deb/*.deb
+
+  windows-desktop:
+    name: Windows Desktop (Test, Screenshots, EXE/MSI)
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - name: Checkout notepad source
+        uses: actions/checkout@v4
+        with:
+          repository: deepanjanxyz/notepad
+          ref: ${{ inputs.notepad_ref || 'feat/desktop-app' }}
+          path: notepad
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Run unit tests (:domain + :desktopApp)
+        working-directory: notepad
+        run: .\gradlew.bat :domain:test :desktopApp:test --no-daemon --console=plain
+
+      - name: Capture Windows UI screenshots (Dark & Light)
+        working-directory: notepad
+        run: |
+          New-Item -ItemType Directory -Force -Path desktopApp\build\screenshots | Out-Null
+          .\gradlew.bat :desktopApp:run --args="--screenshot build/screenshots/windows-dark.png --theme dark" --no-daemon --console=plain
+          .\gradlew.bat :desktopApp:run --args="--screenshot build/screenshots/windows-light.png --theme light" --no-daemon --console=plain
+          Get-ChildItem desktopApp\build\screenshots\
+
+      - name: Build Windows installers (.exe / .msi)
+        working-directory: notepad
+        run: .\gradlew.bat :desktopApp:packageExe :desktopApp:packageMsi --no-daemon --console=plain
+
+      - name: Upload Windows screenshots
+        uses: actions/upload-artifact@v4
+        with:
+          name: elitememo-windows-screenshots
+          path: notepad/desktopApp/build/screenshots/*.png
+
+      - name: Upload Windows binaries (.exe / .msi)
+        uses: actions/upload-artifact@v4
+        with:
+          name: elitememo-windows-installers
+          path: |
+            notepad/desktopApp/build/compose/binaries/main/exe/*.exe
+            notepad/desktopApp/build/compose/binaries/main/msi/*.msi
