@@ -18,7 +18,7 @@ jobs:
     timeout-minutes: 45
     steps:
       - name: Checkout notepad source
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           repository: deepanjanxyz/notepad
           ref: ${{ inputs.notepad_ref || 'feat/desktop-app' }}
@@ -74,7 +74,7 @@ jobs:
     timeout-minutes: 45
     steps:
       - name: Checkout notepad source
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           repository: deepanjanxyz/notepad
           ref: ${{ inputs.notepad_ref || 'feat/desktop-app' }}
